@@ -15,13 +15,13 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "vim",
-            url: "https://github.com/kitknox/vim-rootshell/releases/download/v0.2.2/vim.xcframework.zip",
-            checksum: "b49ac0ab0d388a896d3bcf27b3b3f691c2bb8fce72a8651c2eca4d5f323cd712"
+            url: "https://github.com/kitknox/vim-rootshell/releases/download/v0.2.3/vim.xcframework.zip",
+            checksum: "8a0b40031cf6394cec29a67c4be219144b4fb95b7121f0221974f902ae5d25a7"
         ),
         .binaryTarget(
             name: "xxd",
-            url: "https://github.com/kitknox/vim-rootshell/releases/download/v0.2.2/xxd.xcframework.zip",
-            checksum: "9cb457bf30f90ee41d471cf385573ac3e4f1463bec5bb471b7c6ba15bd898274"
+            url: "https://github.com/kitknox/vim-rootshell/releases/download/v0.2.3/xxd.xcframework.zip",
+            checksum: "fac0cc24864d049e3992ef4c5ccb9e85bdea14abf6cf63aa1f7f3b52cd9c3551"
         ),
     ]
 )
