@@ -208,7 +208,7 @@ static __thread volatile sig_atomic_t sig_alarm_called;
 // vim instance exits to avoid breaking other running instances.
 #include <stdatomic.h>
 static atomic_int vim_active_instances = 0;
-static __thread int this_instance_has_signals = FALSE;
+static __thread volatile sig_atomic_t vim_signal_thread = FALSE;
 #endif
 static void deathtrap SIGPROTOARG;
 
@@ -1221,6 +1221,16 @@ deathtrap SIGDEFARG(sigarg)
     int		i;
 #endif
 
+#ifdef VIM_APPLE_SANDBOX
+    // Handlers are process-wide.  Let a fault outside Vim retry with the
+    // default disposition so the crash report points to the original fault.
+    if (!vim_signal_thread)
+    {
+	signal(sigarg, SIG_DFL);
+	return;
+    }
+#endif
+
 #if defined(USING_SETJMP)
     /*
      * Catch a crash in protected code.
@@ -1596,9 +1606,12 @@ set_signals(void)
 #ifdef VIM_APPLE_SANDBOX
     // Track this instance and check if signals are already set up by another.
     int prev_count = atomic_fetch_add(&vim_active_instances, 1);
-    this_instance_has_signals = TRUE;
     if (prev_count > 0)
-	return;  // Another instance already set up signal handlers
+    {
+	// Another instance installed the handlers.  Mark this thread too.
+	vim_signal_thread = TRUE;
+	return;
+    }
 #endif
 
 #if defined(SIGWINCH)
@@ -1686,9 +1699,9 @@ reset_signals(void)
 #ifdef VIM_APPLE_SANDBOX
     // Only reset signals when the last vim instance exits.
     // Other instances still need the signal handlers.
-    if (!this_instance_has_signals)
+    if (!vim_signal_thread)
 	return;  // This instance never set up signals
-    this_instance_has_signals = FALSE;
+    vim_signal_thread = FALSE;
 
     int remaining = atomic_fetch_sub(&vim_active_instances, 1) - 1;
     if (remaining > 0)
@@ -1708,6 +1721,11 @@ catch_signals(
     void (*func_other)(int))
 {
     int	    i;
+
+#ifdef VIM_APPLE_SANDBOX
+    if (func_deadly == deathtrap)
+	vim_signal_thread = TRUE;
+#endif
 
     for (i = 0; signal_info[i].sig != -1; i++)
     {
