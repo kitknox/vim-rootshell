@@ -1983,14 +1983,10 @@ enter_buffer(buf_T *buf)
     curbuf = buf;
     ++curbuf->b_nwindows;
 
-    // Copy buffer and window local option values.  Not for a help buffer.
+    // Copy buffer and window local option values.
     buf_copy_options(buf, BCO_ENTER | BCO_NOHELP);
-    if (!buf->b_help)
-	get_winopts(buf);
+    get_winopts(buf);
 #ifdef FEAT_FOLDING
-    else
-	// Remove all folds in the window.
-	clearFolding(curwin);
     foldUpdateAll(curwin);	// update folds (later).
 #endif
 
@@ -3659,7 +3655,9 @@ setfname(
 		return FAIL;
 	    }
 	    // delete from the list
+	    ++buf->b_locked;
 	    close_buffer(NULL, obuf, DOBUF_WIPE, FALSE, FALSE, FALSE);
+	    --buf->b_locked;
 	}
 	sfname = vim_strsave(sfname);
 	if (ffname == NULL || sfname == NULL)
@@ -6549,6 +6547,7 @@ buf_contents_changed(buf_T *buf)
     {
 	// Failed to find a window for "newbuf".
 	wipe_buffer(newbuf, FALSE);
+	vim_free(ea.cmd);
 	return TRUE;
     }
 

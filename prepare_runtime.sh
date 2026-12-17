@@ -97,6 +97,8 @@ fi
 AUTOLOAD_FILES=(
     "htmlcomplete.vim"     # html.vim, markdown.vim (via html.vim)
     "htmlfold.vim"         # html.vim fold support
+    "context.vim"         # compiler/context.vim
+    "typeset.vim"         # autoload/context.vim
     "csscomplete.vim"      # css.vim
     "xmlcomplete.vim"      # xml.vim
     "xmlformat.vim"        # xml.vim
@@ -175,6 +177,7 @@ SYNTAX_PRIMARY=(
     "rust.vim"
     "sh.vim"
     "bash.vim"
+    "bats.vim"
     "zsh.vim"
     "html.vim"
     "css.vim"
@@ -233,6 +236,7 @@ FTPLUGIN_FILES=(
     "rust.vim"
     "sh.vim"
     "bash.vim"
+    "bats.vim"
     "zsh.vim"
     "html.vim"
     "css.vim"
@@ -273,6 +277,7 @@ INDENT_FILES=(
     "rust.vim"
     "sh.vim"
     "bash.vim"
+    "bats.vim"
     "zsh.vim"
     "html.vim"
     "css.vim"

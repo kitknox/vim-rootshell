@@ -627,6 +627,9 @@
     findoption_and_set_var("tcldll", (char_u *)&p_tcldll);
 #endif
     findoption_and_set_var("term", (char_u *)&T_NAME);
+#ifdef FEAT_TERMRESPONSE
+    findoption_and_set_var("termbackgroundwait", (char_u *)&p_tbw);
+#endif
 #ifdef FEAT_ARABIC
     findoption_and_set_var("termbidi", (char_u *)&p_tbidi);
 #endif

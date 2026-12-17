@@ -82,12 +82,12 @@ clip_mch_request_selection(Clipboard_T *cbd)
     NSString *string = nil;
 
 #if !TARGET_OS_IPHONE
-#if MAC_OS_X_VERSION_MAX_ALLOWED >= 1060
-    NSArray *supportedTypes = [NSArray arrayWithObjects:VimPboardType,
-	    NSPasteboardTypeString, nil];
-#else
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 1060
     NSArray *supportedTypes = [NSArray arrayWithObjects:VimPboardType,
 	    NSStringPboardType, nil];
+#else
+    NSArray *supportedTypes = [NSArray arrayWithObjects:VimPboardType,
+	    NSPasteboardTypeString, nil];
 #endif
     NSString *bestType = [pb availableTypeFromArray:supportedTypes];
     if (!bestType) goto releasepool;
@@ -130,12 +130,12 @@ clip_mch_request_selection(Clipboard_T *cbd)
 #else
 	/* Use NSPasteboardTypeString.  The motion type is detected automatically.
 	 */
-#if MAC_OS_X_VERSION_MAX_ALLOWED >= 1060
-	NSMutableString *mstring =
-		[[pb stringForType:NSPasteboardTypeString] mutableCopy];
-#else
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 1060
 	NSMutableString *mstring =
 		[[pb stringForType:NSStringPboardType] mutableCopy];
+#else
+	NSMutableString *mstring =
+		[[pb stringForType:NSPasteboardTypeString] mutableCopy];
 #endif
 	if (!mstring) goto releasepool;
 
@@ -215,12 +215,12 @@ clip_mch_set_selection(Clipboard_T *cbd)
 	/* See clip_mch_request_selection() for info on pasteboard types. */
 	NSPasteboard *pb = [NSPasteboard generalPasteboard];
 #if !TARGET_OS_IPHONE
-#if MAC_OS_X_VERSION_MAX_ALLOWED >= 1060
-	NSArray *supportedTypes = [NSArray arrayWithObjects:VimPboardType,
-		NSPasteboardTypeString, nil];
-#else
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 1060
 	NSArray *supportedTypes = [NSArray arrayWithObjects:VimPboardType,
 		NSStringPboardType, nil];
+#else
+	NSArray *supportedTypes = [NSArray arrayWithObjects:VimPboardType,
+		NSPasteboardTypeString, nil];
 #endif
 	[pb declareTypes:supportedTypes owner:nil];
 #endif
@@ -234,10 +234,10 @@ clip_mch_set_selection(Clipboard_T *cbd)
 #endif
 
 #if !TARGET_OS_IPHONE
-#if MAC_OS_X_VERSION_MAX_ALLOWED >= 1060
-	[pb setString:string forType:NSPasteboardTypeString];
-#else
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 1060
 	[pb setString:string forType:NSStringPboardType];
+#else
+	[pb setString:string forType:NSPasteboardTypeString];
 #endif
 #else // !TARGET_OS_IPHONE
         [pb setString:string];

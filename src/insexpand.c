@@ -253,8 +253,10 @@ static __thread buf_T	  *compl_curr_buf = NULL;  // buf where completion is acti
 // longer fixed timeout is used (COMPL_FUNC_TIMEOUT_MS or
 // COMPL_FUNC_TIMEOUT_NON_KW_MS). - girish
 static __thread int	  compl_autocomplete = FALSE;	    // whether autocompletion is active
+#ifdef FEAT_COMPL_FUNC
 static __thread bool	  compl_autostarted = false;	    // Vim started this completion
 static __thread bool	  compl_autostart_pending = false;  // the trigger armed one
+#endif
 static __thread bool	  compl_autocomplete_pending = false;
 #ifdef ELAPSED_FUNC
 static __thread elapsed_T  compl_autocomplete_start_tv;	    // when the delay was armed
@@ -1152,6 +1154,24 @@ ins_compl_add(
 }
 
 /*
+ * Return how many bytes of "match" are already in front of compl_col.
+ */
+    static size_t
+ins_compl_skip(compl_T *match)
+{
+    int	    startcol;
+    size_t  skip;
+
+    if (cpt_sources_array == NULL || match->cp_cpt_source_idx < 0)
+	return 0;
+    startcol = cpt_sources_array[match->cp_cpt_source_idx].cs_startcol;
+    if (startcol < 0 || startcol >= (int)compl_col)
+	return 0;
+    skip = (size_t)((int)compl_col - startcol);
+    return skip <= match->cp_str.length ? skip : 0;
+}
+
+/*
  * Return TRUE if "str[len]" matches with match->cp_str, considering
  * match->cp_flags.
  */
@@ -1286,15 +1306,21 @@ ins_compl_longest_match(compl_T *match)
     char_u	*p, *s;
     int		c1, c2;
     int		had_match;
+    size_t	skip = ins_compl_skip(match);
+    char_u	*str = match->cp_str.string + skip;
+    size_t	len = match->cp_str.length - skip;
 
     if (compl_leader.string == NULL)
     {
-	// First match, use it as a whole.
-	compl_leader.string = vim_strnsave(match->cp_str.string, match->cp_str.length);
+	// First match, use it up to a line break: the leader is typed text.
+	p = vim_strchr(str, '\n');
+	if (p != NULL)
+	    len = (size_t)(p - str);
+	compl_leader.string = vim_strnsave(str, len);
 	if (compl_leader.string == NULL)
 	    return;
 
-	compl_leader.length = match->cp_str.length;
+	compl_leader.length = len;
 	had_match = (curwin->w_cursor.col > compl_col);
 	ins_compl_longest_insert(compl_leader.string);
 
@@ -1309,7 +1335,7 @@ ins_compl_longest_match(compl_T *match)
 
     // Reduce the text if this match differs from compl_leader.
     p = compl_leader.string;
-    s = match->cp_str.string;
+    s = str;
     while (*p != NUL)
     {
 	if (has_mbyte)
@@ -2478,7 +2504,9 @@ ins_compl_clear(void)
     cpt_sources_clear();
     compl_autocomplete = FALSE;
     compl_from_nonkeyword = FALSE;
+#ifdef FEAT_COMPL_FUNC
     compl_autostarted = false;
+#endif
     compl_num_bests = 0;
 #ifdef FEAT_EVAL
     // clear v:completed_item
@@ -2609,10 +2637,11 @@ ins_compl_bs(void)
     p = line + curwin->w_cursor.col;
     MB_PTR_BACK(line, p);
 
-    // Stop completion when the whole word was deleted.  For Omni completion
-    // allow the word to be deleted, we won't match everything.
-    // Respect the 'backspace' option.
-    if ((int)(p - line) - (int)compl_col < 0
+    // Stop completion when the whole word was deleted or the cursor is not in
+    // the completion start line.  For Omni completion allow the word to be
+    // deleted, we won't match everything. Respect the 'backspace' option.
+    if (curwin->w_cursor.lnum != compl_lnum
+	    || (int)(p - line) - (int)compl_col < 0
 	    || ((int)(p - line) - (int)compl_col == 0 && !ctrl_x_mode_omni())
 	    || ctrl_x_mode_eval()
 	    || (!can_bs(BS_START) && (int)(p - line) - (int)compl_col
@@ -2846,7 +2875,9 @@ ins_compl_restart(void)
     cpt_sources_clear();
     compl_autocomplete = FALSE;
     compl_from_nonkeyword = FALSE;
+#ifdef FEAT_COMPL_FUNC
     compl_autostarted = false;
+#endif
     compl_num_bests = 0;
 }
 
@@ -3107,7 +3138,8 @@ ins_compl_stop(int c, int prev_mode, int retval)
 	// When using the longest match, edited the match or used
 	// CTRL-E then don't use the current match.
 	if (compl_curr_match != NULL && compl_used_match && c != Ctrl_E)
-	    ptr = compl_curr_match->cp_str.string;
+	    ptr = compl_curr_match->cp_str.string
+					   + ins_compl_skip(compl_curr_match);
 	ins_compl_fixRedoBufForLeader(ptr);
     }
 
@@ -3205,7 +3237,9 @@ ins_compl_stop(int c, int prev_mode, int retval)
     }
     compl_autocomplete = FALSE;
     compl_from_nonkeyword = FALSE;
+#ifdef FEAT_COMPL_FUNC
     compl_autostarted = false;
+#endif
     compl_num_bests = 0;
     compl_ins_end_col = 0;
 
@@ -6050,17 +6084,20 @@ find_common_prefix(size_t *prefix_len, int curbuf_only)
 			|| (cur_source != -1
 			    && cpt_sources_array[cur_source].cs_flag == '.')))
 	    {
-		if (first == NULL && STRNCMP(ins_compl_leader(),
-			    compl->cp_str.string, ins_compl_leader_len()) == 0)
+		char_u *str = compl->cp_str.string + ins_compl_skip(compl);
+		if (first == NULL && STRNCMP(ins_compl_leader(), str,
+						 ins_compl_leader_len()) == 0)
 		{
-		    first = compl->cp_str.string;
-		    len = (int)STRLEN(first);
+		    char_u *nl;
+		    first = str;
+		    nl = vim_strchr(first, '\n');
+		    len = nl == NULL ? (int)STRLEN(first) : (int)(nl - first);
 		}
 		else if (first != NULL)
 		{
 		    int j = 0;  // count in bytes
 		    char_u *s1 = first;
-		    char_u *s2 = compl->cp_str.string;
+		    char_u *s2 = str;
 
 		    while (j < len && *s1 != NUL && *s2 != NUL)
 		    {
@@ -6120,44 +6157,29 @@ ins_compl_insert(int move_cursor, int insert_prefix)
 {
     int		compl_len = get_compl_len();
     int		preinsert = ins_compl_has_preinsert();
-    char_u	*cp_str = compl_shown_match->cp_str.string;
-    size_t	cp_str_len = compl_shown_match->cp_str.length;
+    char_u	*cp_str = NULL;
+    size_t	cp_str_len = 0;
     size_t	leader_len = ins_compl_leader_len();
-    char_u	*has_multiple = vim_strchr(cp_str, '\n');
+    char_u	*has_multiple;
 
     if (insert_prefix)
     {
 	cp_str = find_common_prefix(&cp_str_len, FALSE);
 	if (cp_str == NULL)
-	{
 	    cp_str = find_common_prefix(&cp_str_len, TRUE);
-	    if (cp_str == NULL)
-	    {
-		cp_str = compl_shown_match->cp_str.string;
-		cp_str_len = compl_shown_match->cp_str.length;
-	    }
-	}
     }
-    // Since completion sources may provide matches with varying start
-    // positions, insert only the portion of the match that corresponds to the
-    // intended replacement range.
-    else if (cpt_sources_array != NULL)
+    if (cp_str == NULL || !insert_prefix)
     {
-	int	cpt_idx = compl_shown_match->cp_cpt_source_idx;
-	if (cpt_idx >= 0 && compl_col >= 0)
-	{
-	    int	startcol = cpt_sources_array[cpt_idx].cs_startcol;
-	    if (startcol >= 0 && startcol < (int)compl_col)
-	    {
-		int skip = (int)compl_col - startcol;
-		if ((size_t)skip <= cp_str_len)
-		{
-		    cp_str_len -= skip;
-		    cp_str += skip;
-		}
-	    }
-	}
+	// Since completion sources may provide matches with varying start
+	// positions, insert only the portion of the match that corresponds to
+	// the intended replacement range.
+	size_t skip = ins_compl_skip(compl_shown_match);
+	cp_str = compl_shown_match->cp_str.string + skip;
+	cp_str_len = compl_shown_match->cp_str.length - skip;
     }
+
+    // Only the part inserted: the common prefix stops at a line break.
+    has_multiple = memchr(cp_str, '\n', cp_str_len);
 
     // Make sure we don't go over the end of the string, this can happen with
     // illegal bytes.
@@ -6174,7 +6196,7 @@ ins_compl_insert(int move_cursor, int insert_prefix)
 	}
     }
     if (match_at_original_text(compl_shown_match)
-	    || (preinsert && !insert_prefix))
+	    || (preinsert && !insert_prefix && !has_multiple))
 	compl_used_match = FALSE;
     else
 	compl_used_match = TRUE;
@@ -7477,8 +7499,10 @@ ins_complete(int c, int enable_pum)
     if (!compl_started)
     {
 	// Only what the automatic trigger armed counts as started by Vim.
+#ifdef FEAT_COMPL_FUNC
 	compl_autostarted = compl_autostart_pending;
 	compl_autostart_pending = false;
+#endif
 	if (ins_compl_start() == FAIL)
 	    return FAIL;
     }
@@ -7578,7 +7602,9 @@ ins_compl_disable_autocomplete(void)
     void
 ins_compl_arm_autostart(void)
 {
+#ifdef FEAT_COMPL_FUNC
     compl_autostart_pending = true;
+#endif
 }
 
 /*
@@ -7587,7 +7613,9 @@ ins_compl_arm_autostart(void)
     void
 ins_compl_disarm_autostart(void)
 {
+#ifdef FEAT_COMPL_FUNC
     compl_autostart_pending = false;
+#endif
 }
 
 /*

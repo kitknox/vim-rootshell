@@ -518,9 +518,11 @@ use_typecheck(type_T *actual, type_T *expected)
 	return TRUE;
     if (actual->tt_type == VAR_OBJECT && expected->tt_type == VAR_OBJECT)
 	return TRUE;
-    if ((actual->tt_type == VAR_LIST
-		|| actual->tt_type == VAR_TUPLE
-		|| actual->tt_type == VAR_DICT)
+    if (actual->tt_type == VAR_TUPLE && expected->tt_type == VAR_TUPLE)
+	// A tuple type doesn't have a member type.  The number of items of
+	// "actual" is not known.
+	return TRUE;
+    if ((actual->tt_type == VAR_LIST || actual->tt_type == VAR_DICT)
 	    && actual->tt_type == expected->tt_type)
 	// This takes care of a nested list or dict.
 	return use_typecheck(actual->tt_member, expected->tt_member);
@@ -1645,6 +1647,46 @@ is_decl_command(cmdidx_T cmdidx)
 }
 
 /*
+ * Returns TRUE if variable "idx" of enum "cl" cannot be changed: an enum value
+ * (a class variable before the "values" class variable).
+ * The "name" and "ordinal" object variables are checked separately.
+ */
+    static int
+is_enum_readonly_member(class_T *cl, int is_object, int idx)
+{
+    if (is_object)
+	return FALSE;
+
+    for (int i = 0; i < cl->class_class_member_count && i <= idx; ++i)
+	if (STRCMP(cl->class_class_members[i].ocm_name.string, "values") == 0)
+	    return FALSE;
+    return TRUE;
+}
+
+/*
+ * Returns true if class variable "m" with index "idx" of enum "cl" cannot be
+ * changed, also not inside the enum: an enum value or the "values" List.
+ * Also gives an error message.
+ */
+    static bool
+enum_class_var_check_ro(class_T *cl, int idx, ocmember_T *m)
+{
+    if (is_enum_readonly_member(cl, FALSE, idx))
+    {
+	semsg(_(e_enumvalue_str_cannot_be_modified), cl->class_name.string,
+		m->ocm_name.string);
+	return true;
+    }
+    if (STRCMP(m->ocm_name.string, "values") == 0)
+    {
+	emsg_var_cl_define(e_variable_is_not_writable_str, m->ocm_name.string,
+		0, cl);
+	return true;
+    }
+    return false;
+}
+
+/*
  * Returns TRUE if the class or object variable in "lhs" is modifiable.
  * "var_start" points to the start of the variable name and "lhs->lhs_varlen"
  * has the total length.  Note that the "lhs" can be nested an object reference
@@ -1659,15 +1701,23 @@ lhs_class_member_modifiable(lhs_T *lhs, char_u	*var_start, cctx_T *cctx)
     char_u	*name = var_start + varlen + 1;
     size_t	namelen = lhs->lhs_end - var_start - varlen - 1;
     ocmember_T	*m;
+    int		m_idx;
 
-    m = member_lookup(cl, lhs->lhs_type->tt_type, name, namelen, NULL);
+    m = member_lookup(cl, lhs->lhs_type->tt_type, name, namelen, &m_idx);
     if (m == NULL)
     {
 	member_not_found_msg(cl, lhs->lhs_type->tt_type, name, namelen);
 	return FALSE;
     }
 
-    if (IS_ENUM(cl))
+    if (IS_ENUM(cl) && is_object && m_idx < 2)
+    {
+	semsg(_(m_idx == 0 ? e_enum_str_name_cannot_be_modified
+				: e_enum_str_ordinal_cannot_be_modified),
+							cl->class_name.string);
+	return FALSE;
+    }
+    if (IS_ENUM(cl) && is_enum_readonly_member(cl, is_object, m_idx))
     {
 	semsg(_(e_enumvalue_str_cannot_be_modified), cl->class_name.string,
 		m->ocm_name.string);
@@ -1811,6 +1861,9 @@ compile_lhs_class_variable(
     }
 
     ocmember_T	*m = &defcl->class_class_members[lhs->lhs_classmember_idx];
+    if (IS_ENUM(defcl) && !lhs->lhs_has_index
+	    && enum_class_var_check_ro(defcl, lhs->lhs_classmember_idx, m))
+	return FAIL;
     if (oc_var_check_ro(defcl, m))
 	return FAIL;
 
@@ -2096,12 +2149,6 @@ compile_lhs_set_oc_member_type(
 
     if (IS_ENUM(cl))
     {
-	if (!inside_class(cctx, cl))
-	{
-	    semsg(_(e_enumvalue_str_cannot_be_modified),
-		    cl->class_name.string, m->ocm_name.string);
-	    return FAIL;
-	}
 	if (lhs->lhs_type->tt_type == VAR_OBJECT &&
 		lhs->lhs_member_idx < 2)
 	{
@@ -2111,6 +2158,12 @@ compile_lhs_set_oc_member_type(
 	    semsg(_(msg), cl->class_name.string);
 	    return FAIL;
 	}
+	// The enum values and the "values" List cannot be changed, also not
+	// inside the enum.  Other variables are checked below like for a
+	// class.
+	if (!is_object
+		&& enum_class_var_check_ro(cl, lhs->lhs_member_idx, m))
+	    return FAIL;
     }
 
     // If it is private member variable, then accessing it outside the
@@ -2514,12 +2567,14 @@ compile_assign_index(
 
 /*
  * For a LHS with an index, load the variable to be indexed.
+ * "range" is TRUE for "var[a : b]".
  */
     static int
 compile_load_lhs(
 	lhs_T	*lhs,
 	char_u	*var_start,
 	type_T	*rhs_type,
+	int	range,
 	cctx_T	*cctx)
 {
     if (lhs->lhs_dest == dest_expr)
@@ -2562,13 +2617,21 @@ compile_load_lhs(
 	// type yet, it depends on what member is used.
 	// The top item in the stack is the Dict, followed by the key and then
 	// the type of the value.
+	// For "var[a : b]" the value is a List or Blob, below two indexes.
 	vartype_T vartype = lhs->lhs_type->tt_type;
-	type_T *member_type = lhs->lhs_type->tt_member;
-	if (rhs_type != NULL && member_type != NULL
+	type_T *expected = lhs->lhs_type->tt_member;
+	int offset = -3;
+	if (range)
+	{
+	    expected = vartype == VAR_LIST || vartype == VAR_BLOB
+						       ? lhs->lhs_type : NULL;
+	    offset = -4;
+	}
+	if (rhs_type != NULL && expected != NULL
 		&& vartype != VAR_OBJECT && vartype != VAR_CLASS
 		&& rhs_type != &t_void
-		&& need_type(rhs_type, member_type, 0,
-					    -3, 0, cctx, FALSE, FALSE) == FAIL)
+		&& need_type(rhs_type, expected, 0, offset, 0, cctx, FALSE,
+								FALSE) == FAIL)
 	    return FAIL;
 
 	return OK;
@@ -2621,7 +2684,8 @@ compile_load_lhs_with_index(lhs_T *lhs, char_u *var_start, cctx_T *cctx)
 	else
 	{
 	    // load object variable or argument
-	    if (compile_load_lhs(lhs, var_start, lhs->lhs_type, cctx) == FAIL)
+	    if (compile_load_lhs(lhs, var_start, lhs->lhs_type, FALSE, cctx)
+								       == FAIL)
 		return FAIL;
 	}
 	if (IS_INTERFACE(cl))
@@ -2648,7 +2712,7 @@ compile_load_lhs_with_index(lhs_T *lhs, char_u *var_start, cctx_T *cctx)
 	return generate_CLASSMEMBER(cctx, TRUE, cl, lhs->lhs_member_idx);
     }
 
-    if (compile_load_lhs(lhs, var_start, NULL, cctx) == FAIL)
+    if (compile_load_lhs(lhs, var_start, NULL, FALSE, cctx) == FAIL)
 	return FAIL;
 
     if (lhs->lhs_has_index)
@@ -2759,7 +2823,7 @@ compile_assign_unlet(
     // - index
     // - for [a : b] second index
     // - variable
-    if (compile_load_lhs(lhs, var_start, rhs_type, cctx) == FAIL)
+    if (compile_load_lhs(lhs, var_start, rhs_type, range, cctx) == FAIL)
 	return FAIL;
 
     if (dest_type == VAR_LIST
@@ -2814,7 +2878,7 @@ compile_assign_unlet(
     else
     {
 	if (dest_type == VAR_TUPLE)
-	    emsg(_(e_tuple_is_immutable));
+	    emsg(range ? _(e_cannot_slice_tuple) : _(e_tuple_is_immutable));
 	else
 	    emsg(_(e_indexable_type_required));
 	return FAIL;
@@ -3146,13 +3210,18 @@ compile_assign_list_check_length(cctx_T *cctx, cac_T *cac)
 
 	if (isn->isn_type == ISN_NEWLIST || isn->isn_type == ISN_NEWTUPLE)
 	{
+	    // a size of -1 is used for null_list and null_tuple, they have no
+	    // items
+	    int	    list_len = isn->isn_arg.number < 0
+					    ? 0 : (int)isn->isn_arg.number;
+
 	    did_check = TRUE;
 	    if (cac->cac_semicolon ?
-			isn->isn_arg.number < needed_list_len
-			: isn->isn_arg.number != needed_list_len)
+			list_len < needed_list_len
+			: list_len != needed_list_len)
 	    {
 		semsg(_(e_expected_nr_items_but_got_nr),
-			needed_list_len, (int)isn->isn_arg.number);
+			needed_list_len, list_len);
 		return FAIL;
 	    }
 	}
@@ -3297,11 +3366,13 @@ compile_assign_set_lhs_type_from_rhs(
     type_T *type;
 
     // An empty list or dict has a &t_unknown member, for a variable that
-    // implies &t_any.
+    // implies &t_any.  Similarly for an empty tuple.
     if (rhs_type == &t_list_empty)
 	type = &t_list_any;
     else if (rhs_type == &t_dict_empty)
 	type = &t_dict_any;
+    else if (rhs_type == &t_tuple_empty)
+	type = &t_tuple_any;
     else if (rhs_type == &t_unknown)
 	type = &t_any;
     else
@@ -3339,9 +3410,10 @@ compile_assign_valid_rhs_type(
     }
 
     // If assigning to a list or dict member, use the member type.
-    // Not for "list[:] =".
-    if (lhs->lhs_has_index &&
-	    !has_list_index(cac->cac_var_start + lhs->lhs_varlen, cctx))
+    // Not for "list[:] =", unless the list is an item or a member,
+    // "ll[0][:] =": its type is checked once it has been compiled.
+    if (lhs->lhs_has_index && (lhs->lhs_dest == dest_expr
+	    || !has_list_index(cac->cac_var_start + lhs->lhs_varlen, cctx)))
 	use_type = lhs->lhs_member_type;
 
     if (need_type_where(rhs_type, use_type, 0, -1, where, cctx, FALSE,
@@ -3560,7 +3632,20 @@ compile_assign_compound_op(cctx_T *cctx, cac_T *cac)
 		&& need_type(stacktype, expected, 0, -1, 0, cctx,
 					FALSE, FALSE) == FAIL)
 	    return FAIL;
-	else if (may_generate_2STRING(-1, TOSTRING_NONE, cctx) == FAIL)
+	// The result is a string, a list or dict item of another type, e.g.
+	// a number, cannot hold it.
+	if (lhs->lhs_has_index && expected != NULL
+		&& expected->tt_type != VAR_STRING
+		&& expected->tt_type != VAR_ANY
+		&& expected->tt_type != VAR_UNKNOWN)
+	{
+	    emsg(_(e_can_only_concatenate_to_string));
+	    return FAIL;
+	}
+	// As with "a .. b", convert both operands: when the target type is
+	// any, its current value can be a number.
+	else if (may_generate_2STRING(-2, TOSTRING_NONE, cctx) == FAIL
+		|| may_generate_2STRING(-1, TOSTRING_NONE, cctx) == FAIL)
 	    return FAIL;
     }
     else
@@ -4835,9 +4920,10 @@ compile_def_function_body(
 	    case CMD_lua:
 	    case CMD_mzscheme:
 	    case CMD_perl:
+	    case CMD_python:
 	    case CMD_py3:
 	    case CMD_python3:
-	    case CMD_python:
+	    case CMD_pyx:
 	    case CMD_pythonx:
 	    case CMD_ruby:
 	    case CMD_tcl:
@@ -5140,10 +5226,12 @@ compile_def_function(
     ufunc->uf_args_visible = ufunc->uf_args.ga_len;
 
     // Compiling an abstract method or a function in an interface is done to
-    // get the function type.  No code is actually compiled.
+    // get the function type.  No code is actually compiled.  Free the
+    // instructions generated for the default argument values.
     if (ufunc->uf_class != NULL && (IS_INTERFACE(ufunc->uf_class)
 						|| IS_ABSTRACT_METHOD(ufunc)))
     {
+	clear_instr_ga(instr);
 	ufunc->uf_def_status = UF_NOT_COMPILED;
 	ret = OK;
 	goto erret;
@@ -5212,13 +5300,18 @@ set_function_type(ufunc_T *ufunc)
     {
 	if (ufunc->uf_type_list.ga_itemsize == 0)
 	    ga_init2(&ufunc->uf_type_list, sizeof(type_T *), 10);
-	ufunc->uf_func_type = alloc_func_type(ufunc->uf_ret_type,
+	type_T *ft = alloc_func_type(ufunc->uf_ret_type,
 					   argcount, &ufunc->uf_type_list);
-	// Add argument types to the function type.
-	if (func_type_add_arg_types(ufunc->uf_func_type,
-				    argcount + varargs,
-				    &ufunc->uf_type_list) == FAIL)
+	// When out of memory a static type is returned, it must not be
+	// changed.  Use the type of any function then.
+	if ((ft->tt_flags & TTFLAG_STATIC)
+		|| func_type_add_arg_types(ft, argcount + varargs,
+					    &ufunc->uf_type_list) == FAIL)
+	{
+	    ufunc->uf_func_type = &t_func_any;
 	    return;
+	}
+	ufunc->uf_func_type = ft;
 	ufunc->uf_func_type->tt_argcount = argcount + varargs;
 	ufunc->uf_func_type->tt_min_argcount =
 				      argcount - ufunc->uf_def_args.ga_len;
