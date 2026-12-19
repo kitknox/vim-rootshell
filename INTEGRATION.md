@@ -134,3 +134,15 @@ Mac Catalyst arm64/x86_64, and visionOS arm64 device and simulator.
 - Enabled: syntax highlighting and `termguicolors`
 - Disabled: channels, Vim terminal, cscope, Lua, Python, GUI, and X11
 - Terminal library: Vim built-in implementation rather than ncurses
+
+## Optional rootshell language services
+
+With ROOTSHELL_DEVTOOLS=1 and the host's rs-lsp command installed, use
+`:LspStart` in a named buffer. The iOS runtime includes this plugin via
+`prepare_runtime.sh`. It sends JSON to the host over redirected standard
+input and uses Vim timers to collect replies. No fork or Vim channel support
+is required. Each buffer owns a session rooted at its parent directory.
+
+Use `:LspDiagnostics` and `:LspStop` for C, C++, Go, Python, JavaScript or
+TypeScript. The TypeScript server also supports `:LspHover` and insert-mode
+completion via `imap <C-Space> <Plug>(RootshellComplete)`.

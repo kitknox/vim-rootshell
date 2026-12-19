@@ -308,6 +308,7 @@ done
 echo "Copying plugins..."
 PLUGIN_FILES=(
     "matchparen.vim"
+    "rootshell_lsp.vim"
     "netrwPlugin.vim"
 )
 for file in "${PLUGIN_FILES[@]}"; do
