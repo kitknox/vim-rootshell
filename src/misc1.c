@@ -2131,14 +2131,20 @@ get_env_name(
     // No environ[] on the Amiga.
     return NULL;
 #else
-# ifndef __WIN32__
+# ifdef VIM_APPLE_SANDBOX
+    char		**session_env = environmentVariables(ios_currentPid());
+# elif !defined(__WIN32__)
     // Borland C++ 5.2 has this in a header file.
     extern char		**environ;
 # endif
     char_u		*str;
     int			n;
 
+# ifdef VIM_APPLE_SANDBOX
+    str = session_env == NULL ? NULL : (char_u *)session_env[idx];
+# else
     str = (char_u *)environ[idx];
+# endif
     if (str == NULL)
 	return NULL;
 

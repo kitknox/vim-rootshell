@@ -5081,6 +5081,9 @@ f_environ(typval_T *argvars UNUSED, typval_T *rettv)
 #  if !defined(_UCRT)
     extern wchar_t	**_wenviron;
 #  endif
+# elif defined(VIM_APPLE_SANDBOX)
+    // getenv() sees the ios_system session. Use the same snapshot here.
+    char		**session_env = environmentVariables(ios_currentPid());
 # else
     extern char		**environ;
 # endif
@@ -5090,6 +5093,9 @@ f_environ(typval_T *argvars UNUSED, typval_T *rettv)
 
 # ifdef MSWIN
     if (*_wenviron == NULL)
+	return;
+# elif defined(VIM_APPLE_SANDBOX)
+    if (session_env == NULL || *session_env == NULL)
 	return;
 # else
     if (*environ == NULL)
@@ -5105,7 +5111,11 @@ f_environ(typval_T *argvars UNUSED, typval_T *rettv)
 	    return;
 	entry = utf16_to_enc(p, NULL);
 # else
+#  ifdef VIM_APPLE_SANDBOX
+	if ((entry = (char_u *)session_env[i]) == NULL)
+#  else
 	if ((entry = (char_u *)environ[i]) == NULL)
+#  endif
 	    return;
 	entry = vim_strsave(entry);
 # endif
