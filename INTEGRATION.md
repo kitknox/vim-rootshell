@@ -12,7 +12,7 @@ Add the following package dependency and select its `vim` library product:
 https://github.com/kitknox/vim-rootshell.git
 ```
 
-Use an exact rootshell release such as `0.1.0`. The product contains both the
+Use an exact rootshell release such as `0.2.5`. The product contains both the
 `vim` and `xxd` binary targets, and Xcode handles linking and embedding their
 dynamic frameworks. The consuming app must separately link and embed the
 compatible ios_system build used by the release.
@@ -141,8 +141,10 @@ With ROOTSHELL_DEVTOOLS=1 and the host's rs-lsp command installed, use
 `:LspStart` in a named buffer. The iOS runtime includes this plugin via
 `prepare_runtime.sh`. It sends JSON to the host over redirected standard
 input and uses Vim timers to collect replies. No fork or Vim channel support
-is required. Each buffer owns a session rooted at its parent directory.
+is required. Each buffer owns a session rooted at its parent directory. Go can use the
+editor working directory when it contains the file, so local module
+replacements can resolve within a shared workspace.
 
-Use `:LspDiagnostics` and `:LspStop` for C, C++, Go, Python, JavaScript or
-TypeScript. The TypeScript server also supports `:LspHover` and insert-mode
+Use `:LspDiagnostics` and `:LspStop` for C, C++, Go, Python, Swift, Rust,
+JavaScript or TypeScript. The TypeScript server also supports `:LspHover` and insert-mode
 completion via `imap <C-Space> <Plug>(RootshellComplete)`.
