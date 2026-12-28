@@ -168,6 +168,9 @@ garbage_collect(int testing)
     // loopvars keep variables for loop blocks
     abort = abort || set_ref_in_loopvars(copyID);
 
+    // tuples used in a ":for" loop
+    abort = abort || set_ref_in_for_tuples(copyID);
+
     // v: vars
     abort = abort || garbage_collect_vimvars(copyID);
 
@@ -229,6 +232,13 @@ garbage_collect(int testing)
 
 #ifdef FEAT_PROP_POPUP
     abort = abort || set_ref_in_popups(copyID);
+#endif
+
+    // redraw listener callbacks
+    abort = abort || set_ref_in_redraw_listeners(copyID);
+
+#ifdef FEAT_SOUND
+    abort = abort || set_ref_in_sound_callbacks(copyID);
 #endif
 
     abort = abort || set_ref_in_classes(copyID);

@@ -84,7 +84,10 @@ num_modulus(varnumber_T n1, varnumber_T n2, int *failed)
 	if (failed != NULL)
 	    *failed = TRUE;
     }
-    return (n2 == 0) ? 0 : (n1 % n2);
+    // VARNUM_MIN % -1 would cause an FPE, the result is always zero
+    if (n2 == 0 || n2 == -1)
+	return 0;
+    return n1 % n2;
 }
 
 /*
@@ -546,16 +549,18 @@ skip_expr_concatenate(
     int		evaluate = evalarg == NULL
 			       ? FALSE : (evalarg->eval_flags & EVAL_EVALUATE);
 
+    *start = *arg;
+    *end = *arg;
     if (vim9script && evaluate
 	       && (evalarg->eval_cookie != NULL || evalarg->eval_cctx != NULL))
     {
 	ga_init2(gap, sizeof(char_u *), 10);
 	// leave room for "start"
-	if (ga_grow(gap, 1) == OK)
-	    ++gap->ga_len;
+	if (ga_grow(gap, 1) == FAIL)
+	    return FAIL;
+	++gap->ga_len;
 	ga_init2(freegap, sizeof(char_u *), 10);
     }
-    *start = *arg;
 
     // Don't evaluate the expression.
     if (evalarg != NULL)
@@ -2688,10 +2693,11 @@ tv_op_list(typval_T *tv1, typval_T *tv2, char_u *op)
     }
     // Check the type of all the items first, the List must not be changed
     // when one of them has the wrong type.  The error has been given then.
-    else if (tv1->vval.v_list->lv_type == NULL
-	    || check_typval_arg_type(tv1->vval.v_list->lv_type, tv2,
+    else if ((tv1->vval.v_list->lv_type == NULL
+		|| check_typval_arg_type(tv1->vval.v_list->lv_type, tv2,
 							      NULL, 0) == OK)
-	list_extend(tv1->vval.v_list, tv2->vval.v_list, NULL);
+	    && list_extend(tv1->vval.v_list, tv2->vval.v_list, NULL) == FAIL)
+	return FAIL;
 
     return OK;
 }
@@ -2787,6 +2793,8 @@ tv_op_string(typval_T *tv1, typval_T *tv2, char_u *op UNUSED)
 
     s = tv_get_string(tv1);
     s = concat_str(s, s2);
+    if (s == NULL)
+	return FAIL;
     clear_tv(tv1);
     tv1->v_type = VAR_STRING;
     tv1->vval.v_string = s;
@@ -2988,6 +2996,9 @@ eval_for_line(
 		    // the tuple being used in "tv".
 		    fi->fi_tuple = tuple;
 		    fi->fi_tuple_idx = 0;
+		    // The tuple is only referenced from "fi", tell the garbage
+		    // collector that it is in use.
+		    ++tuple->tv_for_count;
 		}
 	    }
 	    else if (tv.v_type == VAR_BLOB)
@@ -3149,7 +3160,10 @@ free_for_info(void *fi_void)
     else if (fi->fi_blob != NULL)
 	blob_unref(fi->fi_blob);
     else if (fi->fi_tuple != NULL)
+    {
+	--fi->fi_tuple->tv_for_count;
 	tuple_unref(fi->fi_tuple);
+    }
     else
 	vim_free(fi->fi_string);
     vim_free(fi);
@@ -3694,7 +3708,7 @@ eval_next_line(char_u *arg, evalarg_T *evalarg)
 	return NULL;
 
     ++evalarg->eval_break_count;
-    if (gap->ga_itemsize > 0 && ga_grow(gap, 1) == OK)
+    if (gap->ga_itemsize > 0)
     {
 	char_u *p = skipwhite(line);
 
@@ -3704,6 +3718,14 @@ eval_next_line(char_u *arg, evalarg_T *evalarg)
 	{
 	    vim_free(line);
 	    line = vim_strsave((char_u *)"");
+	}
+	if (line == NULL || ga_grow(gap, 1) == FAIL)
+	{
+	    // Out of memory: fail instead of leaving out the line.
+	    if (evalarg->eval_cookie != NULL)
+		vim_free(line);
+	    --evalarg->eval_break_count;
+	    return NULL;
 	}
 
 	((char_u **)gap->ga_data)[gap->ga_len] = line;
@@ -4704,6 +4726,12 @@ eval_concat_str(typval_T *tv1, typval_T *tv2)
 	return OK;
 
     p = concat_str(s1, s2);
+    if (p == NULL)
+    {
+	clear_tv(tv1);
+	clear_tv(tv2);
+	return FAIL;
+    }
     clear_tv(tv1);
     tv1->v_type = VAR_STRING;
     tv1->vval.v_string = p;
@@ -5597,9 +5625,10 @@ eval9(
     }
 
     // Limit recursion to 1000 levels.  At least at 10000 we run out of stack
-    // and crash.  With MSVC the stack is smaller.
+    // and crash.  On MS-Windows the stack is smaller (1 Mbyte with MSVC,
+    // 2 Mbyte with MinGW).
     if (recurse ==
-#ifdef _MSC_VER
+#ifdef MSWIN
 		    300
 #else
 		    1000

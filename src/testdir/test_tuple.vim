@@ -1048,6 +1048,31 @@ func Test_tuple_for()
   call v9.CheckSourceFailure(lines, 'E1140: :for argument must be a sequence of lists or tuples', 2)
 endfunc
 
+" Test for garbage collection while looping over a tuple that is referenced
+" only by the :for loop
+func Test_tuple_for_garbagecollect()
+  let lines =<< trim END
+    let s:out = []
+    for s:x in (1, [2], 'abc', {'k': 'v'})
+      call test_garbagecollect_now()
+      call add(s:out, string(s:x))
+    endfor
+    call assert_equal(['1', '[2]', "'abc'", "{'k': 'v'}"], s:out)
+  END
+  call v9.CheckSourceSuccess(lines)
+
+  let lines =<< trim END
+    vim9script
+    var out = []
+    for x in (1, [2], 'abc', {k: 'v'})
+      test_garbagecollect_now()
+      out->add(string(x))
+    endfor
+    assert_equal(['1', '[2]', "'abc'", "{'k': 'v'}"], out)
+  END
+  call v9.CheckSourceSuccess(lines)
+endfunc
+
 " Test for checking the tuple type in assignment and return value
 func Test_tuple_type_check()
   let lines =<< trim END
@@ -1232,6 +1257,42 @@ def Test_tuple_variadic_min_items()
     var t3: tuple<number, ...list<string>> = (1,)
     var t4: tuple<number, string, ...list<number>> = ()
     assert_equal((1, 'a', 2, 3), t2)
+  END
+  v9.CheckSourceDefAndScriptSuccess(lines)
+enddef
+
+" Test for using a number 0 or 1 for a bool tuple item.  Unlike a bool
+" variable, the item is not converted, thus it is an error, as with a list.
+def Test_tuple_bool_item_type_check()
+  # variadic tuple, assignment
+  var lines =<< trim END
+    var t: tuple<...list<bool>> = (true, true)
+    t = (0, 0)
+  END
+  v9.CheckSourceDefAndScriptFailure(lines, 'E1012: Type mismatch; expected tuple<...list<bool>> but got tuple<number, number>', 2)
+
+  # one bool and one number
+  lines =<< trim END
+    var t: tuple<bool, bool> = (false, 0)
+  END
+  v9.CheckSourceDefAndScriptFailure(lines, 'E1012: Type mismatch; expected tuple<bool, bool> but got tuple<bool, number>', 1)
+
+  # tuple as a list item
+  lines =<< trim END
+    var l: list<tuple<bool>> = [(0,)]
+  END
+  v9.CheckSourceDefAndScriptFailure(lines, 'E1012: Type mismatch; expected list<tuple<bool>> but got list<tuple<number>>', 1)
+
+  # bool values are okay, and a bool variable still accepts 0 and 1
+  lines =<< trim END
+    var t1: tuple<bool, ...list<bool>> = (true, false, 1 == 1)
+    var t2: tuple<...list<bool>> = (true,)
+    t2 = (false, !0)
+    var l: list<tuple<bool>> = [(true,)]
+    var b: bool = 1
+    assert_equal('bool', typename(t1[2]))
+    assert_equal('bool', typename(t2[1]))
+    assert_equal(true, b)
   END
   v9.CheckSourceDefAndScriptSuccess(lines)
 enddef
